@@ -9,6 +9,7 @@ import {
   UPGRADE_COST, FRONTIER_TOOLS, POWER_USE, FREIGHT_CHANNELS, NODE_QUEUE_MAX, STORAGE_CAP,
 } from '../core/defs';
 import { DEFAULT_SEED, REGIONS, REGION_IDS, regionIdAt, type CampaignMode, type RegionId } from '../sim/regions';
+import { STARTER_BLUEPRINTS, type BlueprintId } from '../sim/example';
 import { renderIcons } from '../render/icons';
 import {
   t, TKey, itemName, kindName, kindDesc, dirName, stateLabel,
@@ -31,6 +32,10 @@ export interface HudHooks {
   upgrade(): void;
   toggleSound(): void;
   toggleLang(): void;
+  focusTile(x: number, y: number): void;
+  shareBlueprint(): void;
+  togglePhotoMode(): void;
+  takeSnapshot(): void;
 }
 
 // ---------------- 图标库（自绘线性 SVG） ----------------
@@ -61,6 +66,10 @@ const ICONS: Record<string, string> = {
   target: `<circle cx="12" cy="12" r="7.6"/><circle cx="12" cy="12" r="3"/>${P('M12 2.2v3M12 18.8v3M2.2 12h3M18.8 12h3')}`,
   lang: `<circle cx="12" cy="12" r="8.4"/>${P('M3.6 12h16.8 M12 3.6c2.6 2.2 4 5.1 4 8.4s-1.4 6.2-4 8.4 M12 3.6c-2.6 2.2-4 5.1-4 8.4s1.4 6.2 4 8.4')}`,
   chevDn: P('M7 10l5 5 5-5'),
+  link: `${P('M10 13.8a4.2 4.2 0 0 0 6 .3l2.6-2.6a4.2 4.2 0 0 0-6-6l-1.4 1.4 M14 10.2a4.2 4.2 0 0 0-6-.3l-2.6 2.6a4.2 4.2 0 0 0 6 6l1.4-1.4')}`,
+  camera: `${P('M4 8.5h3.2l1.6-2.5h6.4l1.6 2.5H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z')}<circle cx="12" cy="13.5" r="3.2"/>`,
+  eye: `${P('M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z')}<circle cx="12" cy="12" r="2.6"/>`,
+  close: P('M6 6l12 12M18 6L6 18'),
 };
 
 const icon = (name: string, cls = '') =>
@@ -82,6 +91,16 @@ export const GOALS: Array<{ id: string; check: (s: Sim) => boolean }> = [
   { id: 'rate15', check: s => s.exportPerMin('robot') >= 15 },
   { id: 'store30', check: s => s.nodes.some(n => n.kind === 'storage' && (n.queue?.length || 0) >= 30) },
 ];
+
+export const GUIDE_STEPS: ReadonlyArray<{ id: string; key: TKey; tool: EntKind; check: (s: Sim) => boolean }> = [
+  { id: 'extract', key: 'guide.s1', tool: 'extractor', check: s => s.procs.some(p => p.kind === 'extractor') || s.ledger.produced.iron_ore > 0 || s.ledger.produced.copper_ore > 0 },
+  { id: 'smelt',   key: 'guide.s2', tool: 'furnace',   check: s => s.ledger.produced.iron_ingot > 0 || s.ledger.produced.copper_ingot > 0 },
+  { id: 'press',   key: 'guide.s3', tool: 'press',     check: s => s.ledger.produced.gear > 0 || s.ledger.produced.wire > 0 },
+  { id: 'asm',     key: 'guide.s4', tool: 'assembler', check: s => s.ledger.produced.circuit > 0 || s.ledger.produced.robot > 0 },
+  { id: 'ship',    key: 'guide.s5', tool: 'export',    check: s => s.ledger.exported.robot > 0 },
+];
+
+const GUIDE_DISMISSED_KEY = 'microfactory.guide.dismissed';
 
 export const goalName = (id: string) => t(`goal.${id}.name` as TKey);
 export const goalDesc = (id: string) => t(`goal.${id}.desc` as TKey);
@@ -110,6 +129,10 @@ export class Hud {
   private statsBody!: HTMLElement;
   private goalSec!: HTMLElement;
   private goalBody!: HTMLElement;
+  private guideSec!: HTMLElement;
+  private guideBody!: HTMLElement;
+  private guideDismissed = false;
+  private lastGuideHtml = '';
   private hintEl!: HTMLElement;
   private toastsEl!: HTMLElement;
   private modalBack!: HTMLElement;
@@ -136,6 +159,7 @@ export class Hud {
 
   constructor(private hooks: HudHooks) {
     this.root = document.getElementById('ui')!;
+    try { this.guideDismissed = localStorage.getItem(GUIDE_DISMISSED_KEY) === '1'; } catch { /* ignore */ }
     this.buildStatic();
   }
 
@@ -158,9 +182,12 @@ export class Hud {
         <div class="toolbar-actions">
         <button class="btn mobile-panel-toggle" id="b-palette" aria-controls="palette" aria-expanded="false">${icon('factory')}${t('top.build')}</button>
         <button class="btn mobile-panel-toggle" id="b-side" aria-controls="side" aria-expanded="false">${icon('chart')}${t('top.overview')}</button>
-        <button class="btn" id="b-example">${t('top.example')}</button>
+        <button class="btn" id="b-example" title="${t('top.exampleTip')}">${icon('factory')}${t('top.example')}</button>
         <button class="btn" id="b-save" title="${t('top.saveTip')}">${icon('save')}${t('top.save')}</button>
+        <button class="btn" id="b-share" title="${t('top.shareTip')}">${icon('link')}${t('top.share')}</button>
+        <button class="btn" id="b-snap" title="${t('top.snapshotTip')}">${icon('camera')}</button>
         <details class="file-menu"><summary class="btn">${icon('load')}${t('top.files')}</summary><div class="file-menu-body">
+        <button class="btn" id="b-photo" title="${t('top.photoTip')}">${icon('eye')}${t('top.photo')}</button>
         <button class="btn" id="b-load" title="${t('top.loadTip')}">${icon('load')}${t('top.load')}</button>
         <button class="btn" id="b-export" title="${t('top.exportTip')}">${icon('share')}${t('top.export')}</button>
         <button class="btn" id="b-import" title="${t('top.importTip')}">${icon('unshare')}${t('top.import')}</button>
@@ -173,6 +200,14 @@ export class Hud {
       </div>
       <div id="palette" class="panel"></div>
       <div id="side">
+        <section id="guide" class="panel${this.guideDismissed ? ' hidden' : ''}">
+          <div class="guide-head">
+            <span class="guide-title">${icon('check')}${t('guide.title')}</span>
+            <span class="guide-count" id="guide-count">0/5</span>
+            <button type="button" class="guide-close" id="guide-close" title="${t('guide.dismiss')}" aria-label="${t('guide.dismiss')}">${icon('close')}</button>
+          </div>
+          <div class="sec-body" id="guide-body"></div>
+        </section>
         <section id="frontier" class="panel"><h3>${icon('target')}${t('frontier.title')}<span class="after"></span><span class="chev"></span></h3><div class="sec-body" id="frontier-body"></div></section>
         <section id="orders" class="panel"><h3>${icon('bot')}${t('sec.orders')}<span class="after"></span></h3><div class="sec-body" id="orders-body"></div></section>
         <section id="inspector" class="panel"><h3>${icon('cursor')}${t('sec.inspector')}<span class="after"></span><span class="chev"></span></h3><div class="sec-body" id="inspector-body"></div></section>
@@ -180,6 +215,10 @@ export class Hud {
         <section id="goals" class="panel collapsed"><h3>${icon('target')}${t('sec.goals')}<span class="after"></span><span class="chev"></span></h3><div class="sec-body" id="goal-body"></div></section>
       </div>
       <div id="hintbar" class="panel"></div>
+      <div id="photo-bar" class="panel">
+        <button type="button" class="btn primary" id="photo-snap">${icon('camera')}${t('photo.snap')}</button>
+        <button type="button" class="btn" id="photo-exit">${icon('eye')}${t('photo.exit')}</button>
+      </div>
       <div id="toasts" role="status" aria-live="polite"></div>
       <div id="modal-back" class="hidden"><div id="modal" class="panel" role="dialog" aria-modal="true" tabindex="-1"></div></div>
       <input type="file" id="file-import" accept=".json" style="display:none" />
@@ -218,7 +257,24 @@ export class Hud {
       if (config && e.target.value) this.hooks.configure(config, e.target.value);
     });
     this.statsBody = document.getElementById('stats-body')!;
+    this.statsBody.addEventListener('click', event => {
+      if (!(event.target instanceof Element)) return;
+      const btn = event.target.closest<HTMLElement>('[data-focus-x][data-focus-y]');
+      if (!btn) return;
+      const x = Number(btn.dataset.focusX);
+      const y = Number(btn.dataset.focusY);
+      if (Number.isInteger(x) && Number.isInteger(y)) this.hooks.focusTile(x, y);
+    });
     this.goalBody = document.getElementById('goal-body')!;
+    this.guideSec = document.getElementById('guide')!;
+    this.guideBody = document.getElementById('guide-body')!;
+    document.getElementById('guide-close')!.addEventListener('click', () => this.setGuideDismissed(true));
+    this.guideBody.addEventListener('click', event => {
+      if (!(event.target instanceof Element)) return;
+      const btn = event.target.closest<HTMLElement>('[data-guide-tool]');
+      const tool = btn?.dataset.guideTool as EntKind | undefined;
+      if (tool) this.hooks.setTool(tool);
+    });
     this.inspectorSec = document.getElementById('inspector')!;
     this.statsSec = document.getElementById('stats')!;
     this.goalSec = document.getElementById('goals')!;
@@ -228,6 +284,7 @@ export class Hud {
     this.lastFrontierHtml = '';
     this.lastInspectorHtml = '';
     this.lastStatsHtml = '';
+    this.lastGuideHtml = '';
     this.inspectorEmpty = false;
     this.lastOrdersIdx = -1;
     this.creditsValEl = null;
@@ -374,6 +431,11 @@ export class Hud {
     const bind = (id: string, fn: () => void) => document.getElementById(id)!.addEventListener('click', fn);
     bind('b-example', () => this.hooks.example());
     bind('b-save', () => this.hooks.save());
+    bind('b-share', () => this.hooks.shareBlueprint());
+    bind('b-snap', () => this.hooks.takeSnapshot());
+    bind('b-photo', () => this.hooks.togglePhotoMode());
+    bind('photo-snap', () => this.hooks.takeSnapshot());
+    bind('photo-exit', () => this.hooks.togglePhotoMode());
     bind('b-load', () => this.hooks.load());
     bind('b-export', () => this.hooks.exportFile());
     bind('b-import', () => (document.getElementById('file-import') as HTMLInputElement).click());
@@ -707,10 +769,10 @@ export class Hud {
       body += `<div class="bottleneck good"><div class="bn-title">${icon('check')}${t('stats.bn.good')}</div><div class="bn-sub">${t('stats.bn.goodSub')}</div></div>`;
     }
     for (const p of blocked) {
-      body += `<div class="bottleneck warn"><div class="bn-title">${icon('block')}${t('stats.bn.blocked', { name: kindName(p.kind), x: p.x, y: p.y })}</div><div class="bn-sub">${t('stats.bn.blockedSub', { p: (p.emaB! * 100).toFixed(0) })}</div></div>`;
+      body += `<button type="button" class="bottleneck warn clickable" data-focus-x="${p.x}" data-focus-y="${p.y}" title="${t('stats.bn.focusTip')}"><div class="bn-title">${icon('block')}<span>${t('stats.bn.blocked', { name: kindName(p.kind), x: p.x, y: p.y })}</span>${icon('target', 'bn-go')}</div><div class="bn-sub">${t('stats.bn.blockedSub', { p: (p.emaB! * 100).toFixed(0) })}</div></button>`;
     }
     for (const p of starved) {
-      body += `<div class="bottleneck hint"><div class="bn-title">${icon('warn')}${t('stats.bn.starved', { name: kindName(p.kind), x: p.x, y: p.y })}</div><div class="bn-sub">${t('stats.bn.starvedSub', { p: (p.emaS! * 100).toFixed(0) })}</div></div>`;
+      body += `<button type="button" class="bottleneck hint clickable" data-focus-x="${p.x}" data-focus-y="${p.y}" title="${t('stats.bn.focusTip')}"><div class="bn-title">${icon('warn')}<span>${t('stats.bn.starved', { name: kindName(p.kind), x: p.x, y: p.y })}</span>${icon('target', 'bn-go')}</div><div class="bn-sub">${t('stats.bn.starvedSub', { p: (p.emaS! * 100).toFixed(0) })}</div></button>`;
     }
     if (body !== this.lastStatsHtml) {
       this.lastStatsHtml = body;
@@ -793,6 +855,43 @@ export class Hud {
     g.fillText(t('stats.sparkRate', { r: sim.exportPerMin('robot').toFixed(1) }), 4, 10);
   }
 
+  expandInspector() {
+    this.inspectorSec.classList.remove('collapsed');
+    this.inspectorSec.querySelector('h3')?.setAttribute('aria-expanded', 'true');
+  }
+
+  setGuideDismissed(dismissed: boolean) {
+    this.guideDismissed = dismissed;
+    this.guideSec.classList.toggle('hidden', dismissed);
+    try { localStorage.setItem(GUIDE_DISMISSED_KEY, dismissed ? '1' : '0'); } catch { /* ignore */ }
+  }
+
+  refreshGuide(sim: Sim) {
+    if (this.guideDismissed) return;
+    let doneCount = 0;
+    const rows = GUIDE_STEPS.map((step, i) => {
+      const done = step.check(sim);
+      if (done) doneCount++;
+      const tip = done ? '' : ` title="${t('guide.stepTip')}"`;
+      return `<button type="button" class="guide-step ${done ? 'done' : ''}" data-guide-tool="${step.tool}"${tip}>
+        <span class="guide-check">${done ? icon('check') : i + 1}</span>
+        <span class="guide-label">${t(step.key)}</span>
+      </button>`;
+    }).join('');
+    const pct = (doneCount / GUIDE_STEPS.length) * 100;
+    const body = `
+      <div class="bar g"><i style="width:${pct.toFixed(0)}%"></i></div>
+      <div class="guide-list">${rows}</div>
+      ${doneCount === GUIDE_STEPS.length ? `<div class="guide-done-note">${t('guide.doneAll')}</div>` : ''}
+    `;
+    const countEl = document.getElementById('guide-count');
+    if (countEl) countEl.textContent = `${doneCount}/${GUIDE_STEPS.length}`;
+    if (body !== this.lastGuideHtml) {
+      this.lastGuideHtml = body;
+      this.guideBody.innerHTML = body;
+    }
+  }
+
   refreshGoals(sim: Sim) {
     let body = '';
     for (const g of GOALS) {
@@ -859,7 +958,11 @@ export class Hud {
     };
   }
 
-  closeModal() { this.modalBack.classList.add('hidden'); this.modalReturnFocus?.focus(); }
+  closeModal() {
+    this.modalBack.classList.add('hidden');
+    this.modalBack.classList.remove('welcome-back');
+    this.modalReturnFocus?.focus();
+  }
 
   get modalOpen() { return !this.modalBack.classList.contains('hidden'); }
 
@@ -870,17 +973,44 @@ export class Hud {
     ]);
   }
 
-  showWelcome(hasSave: boolean, onExample: () => void, onStart: () => void) {
+  private renderBlueprintCards(selectedId: BlueprintId): string {
+    return `<div class="bp-grid" role="radiogroup">${STARTER_BLUEPRINTS.map(id => `
+      <button type="button" class="bp-card ${id === selectedId ? 'selected' : ''}" data-bp="${id}" aria-pressed="${id === selectedId}">
+        <div class="bp-head">
+          <span class="bp-title">${t(`bp.${id}.name` as TKey)}</span>
+          <span class="bp-badge">${t(`bp.${id}.badge` as TKey)}</span>
+        </div>
+        <div class="bp-desc">${t(`bp.${id}.desc` as TKey)}</div>
+      </button>
+    `).join('')}</div>`;
+  }
+
+  private bindBlueprintCards(onSelect: (id: BlueprintId) => void) {
+    const cards = [...this.modalEl.querySelectorAll<HTMLButtonElement>('.bp-card[data-bp]')];
+    for (const card of cards) {
+      card.addEventListener('click', () => {
+        const id = card.dataset.bp as BlueprintId;
+        for (const c of cards) {
+          const active = c === card;
+          c.classList.toggle('selected', active);
+          c.setAttribute('aria-pressed', String(active));
+        }
+        onSelect(id);
+      });
+    }
+  }
+
+  showWelcome(
+    hasSave: boolean,
+    initialBp: BlueprintId,
+    onPreview: (id: BlueprintId) => void,
+    onStart: (id: BlueprintId) => void,
+  ) {
+    let chosen: BlueprintId = initialBp;
     this.showModal(`
       <h2>${icon('factory')}${t('welcome.title')}</h2>
       <p>${t('welcome.p1')}</p>
-      <div class="chain">
-        <span class="cnode">${itemChip('iron_ore')} / ${itemChip('copper_ore')}</span><span class="carrow">→</span>
-        <span class="cnode">${kindName('furnace')}</span><span class="carrow">→</span>
-        <span class="cnode">${kindName('press')}</span><span class="carrow">→</span>
-        <span class="cnode">${kindName('assembler')}</span><span class="carrow">→</span>
-        <span class="cnode produce">${itemChip('robot')}</span>
-      </div>
+      ${this.renderBlueprintCards(chosen)}
       <p><b>${t('welcome.tips')}</b></p>
       <ul>
         <li>${t('welcome.tip1')}</li>
@@ -892,9 +1022,26 @@ export class Hud {
       ${hasSave ? `<p>${t('welcome.hasSave')}</p>` : ''}
     `, [
       { label: t('welcome.helpBtn'), cb: () => this.hooks.help() },
-      { label: t('welcome.exampleBtn'), cls: 'primary', cb: onExample },
-      { label: t('welcome.startBtn'), cb: onStart },
+      { label: t('bp.launch'), cls: 'primary', cb: () => onStart(chosen) },
     ]);
+    this.modalBack.classList.add('welcome-back');
+    this.bindBlueprintCards(id => {
+      chosen = id;
+      onPreview(id);
+    });
+  }
+
+  showBlueprintPicker(onApply: (id: BlueprintId) => void, initialBp: BlueprintId = 'full_robot') {
+    let chosen: BlueprintId = initialBp;
+    this.showModal(`
+      <h2>${icon('factory')}${t('bp.pickerTitle')}</h2>
+      <p>${t('bp.pickerSub')}</p>
+      ${this.renderBlueprintCards(chosen)}
+    `, [
+      { label: t('modal.cancel'), cb: () => {} },
+      { label: t('bp.apply'), cls: 'primary', cb: () => onApply(chosen) },
+    ]);
+    this.bindBlueprintCards(id => { chosen = id; });
   }
 
   showHelp() {
@@ -930,13 +1077,17 @@ export class Hud {
         ${key('mmb')}
         ${key('wheel')}
         ${key('r')}
+        ${key('e')}
         ${key('u')}
         ${key('m')}
         ${key('x')}
         ${key('q')}
+        ${key('undo')}
         ${key('num')}
         ${key('space')}
+        ${key('h')}
         ${key('f3')}
+        ${key('help')}
         <div class="kv"><span>${t('help.sound')}</span></div>
       </div>
       <p>${t('help.tips')}</p>

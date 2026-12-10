@@ -27,6 +27,19 @@ export class World {
   private limitX = 22;
   private limitZ = 22;
   private flight: { capsule: THREE.Group; elapsed: number } | null = null;
+  private focusAnim: {
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    elapsed: number;
+    duration: number;
+  } | null = null;
+  private heldPanKeys = new Set<string>();
+  private panForward = new THREE.Vector3();
+  private panRight = new THREE.Vector3();
+  private panDelta = new THREE.Vector3();
+  private upAxis = new THREE.Vector3(0, 1, 0);
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -57,10 +70,12 @@ export class World {
     this.controls.mouseButtons = {
       LEFT: null as any,
       MIDDLE: THREE.MOUSE.ROTATE, // 中键拖动：旋转视角
-      RIGHT: THREE.MOUSE.PAN,     // 右键拖动：平移视角
+      RIGHT: THREE.MOUSE.PAN,     // 右键拖动：平移视角（Shift+右键拖动：旋转视角）
     };
     // 方向键平移视角
     this.controls.listenToKeyEvents(window);
+    this.controls.addEventListener('start', () => { this.focusAnim = null; });
+    this.bindCameraShortcuts();
 
     this.buildLights();
     this.buildGround();
@@ -173,11 +188,84 @@ export class World {
   }
 
   focusRegion(id: RegionId) {
+    this.focusAnim = null;
     const { x, y } = REGIONS[id];
     const shift = new THREE.Vector3(x - this.controls.target.x, -this.controls.target.y, y - this.controls.target.z);
     this.camera.position.add(shift);
     this.controls.target.add(shift);
     this.controls.update();
+  }
+
+  /** 平滑聚焦相机到指定网格坐标（保留当前俯仰与缩放距离） */
+  focusTile(x: number, y: number) {
+    const endTarget = new THREE.Vector3(cellX(x), 0, cellZ(y));
+    const shift = endTarget.clone().sub(this.controls.target);
+    this.focusAnim = {
+      startTarget: this.controls.target.clone(),
+      endTarget,
+      startPos: this.camera.position.clone(),
+      endPos: this.camera.position.clone().add(shift),
+      elapsed: 0,
+      duration: 0.42,
+    };
+  }
+
+  private bindCameraShortcuts() {
+    const dom = this.renderer.domElement;
+    // Alt+左键拖动：供笔记本触控板无中键时平滑旋转视角（Shift+右键已由 OrbitControls 原生支持）
+    const restoreLeft = () => {
+      if (this.controls.mouseButtons.LEFT !== null) {
+        this.controls.mouseButtons.LEFT = null as any;
+      }
+    };
+    dom.addEventListener('pointerdown', (ev) => {
+      if (ev.button === 0 && ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+        this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      } else {
+        restoreLeft();
+      }
+    }, { capture: true });
+    window.addEventListener('pointerup', restoreLeft);
+    window.addEventListener('pointercancel', restoreLeft);
+    window.addEventListener('blur', () => {
+      restoreLeft();
+      this.heldPanKeys.clear();
+    });
+
+    // WASD 平滑相机平移（与方向键并存）
+    const isPanKey = (k: string) => k === 'w' || k === 'a' || k === 's' || k === 'd';
+    window.addEventListener('keydown', (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const modal = document.getElementById('modal-back');
+      if (modal && !modal.classList.contains('hidden')) return;
+      const k = ev.key.toLowerCase();
+      if (isPanKey(k)) this.heldPanKeys.add(k);
+    });
+    window.addEventListener('keyup', (ev) => {
+      const k = ev.key.toLowerCase();
+      if (isPanKey(k)) this.heldPanKeys.delete(k);
+    });
+  }
+
+  /** 将当前 3D 画面连同天空背景合成为高清 PNG Data URL */
+  captureSnapshot(): string {
+    this.render();
+    const gl = this.renderer.domElement;
+    const out = document.createElement('canvas');
+    out.width = gl.width;
+    out.height = gl.height;
+    const ctx = out.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 0, out.height);
+    grad.addColorStop(0, '#8ec7ea');
+    grad.addColorStop(0.45, '#b8ddf2');
+    grad.addColorStop(0.78, '#e8f4fb');
+    grad.addColorStop(1, '#f4ead8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(gl, 0, 0);
+    return out.toDataURL('image/png');
   }
 
   launchPayload() {
@@ -273,6 +361,42 @@ export class World {
     }
     for (let i = 0; i < this.islands.length; i++) {
       this.islands[i].position.y = -5 - i * 2.5 + Math.sin(time * 0.5 + i * 2) * 0.5;
+    }
+    // 平滑聚焦动画
+    if (this.focusAnim) {
+      const a = this.focusAnim;
+      a.elapsed = Math.min(a.duration, a.elapsed + dt);
+      const u = a.elapsed / a.duration;
+      const ease = 1 - Math.pow(1 - u, 3);
+      this.controls.target.lerpVectors(a.startTarget, a.endTarget, ease);
+      this.camera.position.lerpVectors(a.startPos, a.endPos, ease);
+      if (u >= 1) this.focusAnim = null;
+    }
+    // WASD 相机平移
+    if (this.heldPanKeys.size > 0) {
+      this.focusAnim = null;
+      this.panForward.subVectors(this.controls.target, this.camera.position);
+      this.panForward.y = 0;
+      if (this.panForward.lengthSq() > 1e-6) {
+        this.panForward.normalize();
+        this.panRight.crossVectors(this.panForward, this.upAxis).normalize();
+        let fwd = 0, side = 0;
+        if (this.heldPanKeys.has('w')) fwd += 1;
+        if (this.heldPanKeys.has('s')) fwd -= 1;
+        if (this.heldPanKeys.has('d')) side += 1;
+        if (this.heldPanKeys.has('a')) side -= 1;
+        if (fwd !== 0 || side !== 0) {
+          const dist = this.camera.position.distanceTo(this.controls.target);
+          const speed = Math.max(10, dist * 0.85) * dt;
+          this.panDelta.set(0, 0, 0)
+            .addScaledVector(this.panForward, fwd)
+            .addScaledVector(this.panRight, side);
+          if (this.panDelta.lengthSq() > 1) this.panDelta.normalize();
+          this.panDelta.multiplyScalar(speed);
+          this.camera.position.add(this.panDelta);
+          this.controls.target.add(this.panDelta);
+        }
+      }
     }
     // 视点限制在场地附近
     const t = this.controls.target;

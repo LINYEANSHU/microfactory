@@ -6,13 +6,17 @@ import { FactoryView } from './render/view';
 import { Hud, Tool, goalName, goalDesc, regionName } from './ui/hud';
 import { SoundKit } from './ui/sound';
 import { Sim, Ent, SaveData, SerEnt } from './sim/engine';
-import { BACKUP_KEY, SAVE_KEY, decodeFactorySave, loadFactorySave } from './sim/save';
-import { buildExample } from './sim/example';
+import {
+  BACKUP_KEY, SAVE_KEY, BLUEPRINT_HASH_PREFIX,
+  decodeFactorySave, loadFactorySave, encodeBlueprintHash, decodeBlueprintHash,
+} from './sim/save';
+import { buildExample, buildBlueprint, type BlueprintId } from './sim/example';
 import { EntKind, Dir, PALETTE_ORDER, ORE_ITEM, type ItemKey } from './core/defs';
-import { t, getLang, setLang, itemName, kindName } from './ui/i18n';
+import { t, type TKey, getLang, setLang, itemName, kindName } from './ui/i18n';
 
 const STEP = 1 / 30;
 const SPEEDS = [1, 2, 4];
+const MAX_UNDO = 30;
 
 const container = document.getElementById('app')!;
 
@@ -31,12 +35,17 @@ let selected: Ent | null = null;
 let hoverCell: { x: number; y: number } | null = null;
 let dragging = false;
 let dragLast: { x: number; y: number } | null = null;
-let moving: { data: SerEnt; from: { x: number; y: number } } | null = null;
+let dragUpgradeOnly = false;
+let dragUndoSnap: SaveData | null = null;
+let dragMutated = false;
+let moving: { data: SerEnt; from: { x: number; y: number }; undoSnap: SaveData } | null = null;
 let perfDetail = false;
+let photoMode = false;
 let welcomeOpen = false;
 let protectSave = false;
 let lastValidSave: string | undefined;
 let lastSavedState: string | undefined;
+const undoStack: SaveData[] = [];
 
 // ---------------- HUD ----------------
 const uiRoot = document.createElement('div');
@@ -84,36 +93,39 @@ const hud = new Hud({
   },
   configure: (key, value) => {
     if (!selected) return;
+    const snap = captureUndo();
     const changed = key === 'filter' ? sim.setItemFilter(selected, value === 'any' ? undefined : value as ItemKey)
       : key === 'channel' ? sim.setFreightChannel(selected, Number(value))
         : sim.setAdvancedRecipe(selected, value);
-    if (changed) saveGame(false);
+    if (changed) {
+      commitUndo(snap);
+      saveGame(false);
+    }
     refreshInspector();
   },
   exportFile: () => exportFile(),
   importFile: (f: File) => importFile(f),
   reset: () => hud.confirm(t('reset.title'), t('reset.msg'), t('reset.ok'), () => {
+    pushUndo();
     clearSim();
     saveGame(false, true);
     hud.toast(t('toast.reset'));
   }),
   example: () => {
-    const hasStuff = !!sim.campaign || sim.procs.length + sim.nodes.length + sim.belts.length + sim.terminals.length > 0;
-    const doBuild = () => {
-      clearSim();
-      buildExample(sim);
-      view.rebuildAll();
-      switchTool('pointer');
-      hud.toast(t('toast.example'));
-    };
-    if (hasStuff) hud.confirm(t('example.title'), t('example.msg'), t('example.ok'), doBuild);
-    else doBuild();
+    hud.showBlueprintPicker((id) => {
+      pushUndo();
+      applyStarterBlueprint(id);
+    });
   },
   help: () => hud.showHelp(),
   rotate: () => rotateAction(),
   move: () => moveAction(),
   remove: () => removeSelected(),
   upgrade: () => upgradeAction(),
+  focusTile: (x, y) => focusTileAction(x, y),
+  shareBlueprint: () => shareBlueprintAction(),
+  togglePhotoMode: () => setPhotoMode(!photoMode),
+  takeSnapshot: () => takeSnapshotAction(),
   toggleSound: () => {
     sound.setEnabled(!sound.enabled);
     hud.setSoundOn(sound.enabled);
@@ -129,21 +141,24 @@ const hud = new Hud({
     hud.refreshOrders(sim);
     hud.refreshFrontier(sim);
     hud.refreshGoals(sim);
+    hud.refreshGuide(sim);
     refreshInspector();
   },
 });
 hud.setSoundOn(sound.enabled);
 
-// 订单播报
+// 订单播报（欢迎演示播放期间静默，避免打扰选择）
 sim.onOrderDone = (idx, reward, item, target) => {
+  if (welcomeOpen) return;
   sound.play('order');
   hud.orderToast(t('toast.orderDone', { n: idx + 1, t: target, item: itemName(item), r: reward.toLocaleString('en-US') }));
   const next = sim.currentOrder();
   hud.orderToast(t('toast.orderNext', { n: next.idx + 1, t: next.target, item: itemName(next.item) }));
 };
 // 单件出货提示音（SoundKit 内部节流 70ms）
-sim.onExport = () => sound.play('export');
+sim.onExport = () => { if (!welcomeOpen) sound.play('export'); };
 sim.onContractEnd = (reward) => {
+  if (welcomeOpen) return;
   if (reward) sound.play('order');
   hud.orderToast(reward ? t('contract.completed', { reward }) : t('contract.expired'));
 };
@@ -156,6 +171,16 @@ function applyDocumentLang() {
 applyDocumentLang();
 
 // ---------------- 工具与操作 ----------------
+function ghostRotFor(kind: EntKind, cell: { x: number; y: number }): Dir {
+  if (kind === 'belt' || kind === 'turbo') {
+    const existing = sim.get(cell.x, cell.y);
+    if (existing && (existing.kind === 'belt' || existing.kind === 'turbo') && existing.kind !== kind) {
+      return existing.rot;
+    }
+  }
+  return ghostRot;
+}
+
 function switchTool(t2: Tool) {
   if (moving && t2 !== 'pointer') { cancelMove(); }
   tool = t2;
@@ -163,7 +188,7 @@ function switchTool(t2: Tool) {
   view.setSelection(null);
   hud.setTool(t2);
   if ((t2 === 'belt' || t2 === 'turbo') && hoverCell) {
-    view.setGhost(t2, ghostRot, sim.canPlace(t2, hoverCell.x, hoverCell.y));
+    view.setGhost(t2, ghostRotFor(t2, hoverCell), sim.canPlace(t2, hoverCell.x, hoverCell.y));
     view.positionGhost(hoverCell);
   } else if (t2 !== 'pointer' && t2 !== 'bulldoze' && hoverCell) {
     view.setGhost(t2 as EntKind, ghostRot, sim.canPlace(t2 as EntKind, hoverCell.x, hoverCell.y));
@@ -184,6 +209,144 @@ function refreshInspector() {
   hud.refreshInspector(selected, sim);
 }
 
+function refreshAllHud() {
+  hud.setClock(sim.time);
+  hud.setCredits(sim.credits);
+  hud.refreshOrders(sim);
+  hud.refreshFrontier(sim);
+  hud.refreshStats(sim);
+  hud.refreshGoals(sim);
+  hud.refreshGuide(sim);
+  refreshInspector();
+}
+
+// ---------------- 撤销栈（最多 30 步） ----------------
+function captureUndo(): SaveData {
+  return structuredClone(snapshot());
+}
+
+function commitUndo(snap: SaveData) {
+  undoStack.push(snap);
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+}
+
+function pushUndo() {
+  commitUndo(captureUndo());
+}
+
+function undoAction() {
+  if (moving) {
+    cancelMove();
+    return;
+  }
+  const prev = undoStack.pop();
+  if (!prev) {
+    hud.toast(t('toast.undoEmpty'));
+    return;
+  }
+  sim.load(prev);
+  world.syncRegions(sim);
+  view.rebuildAll();
+  select(null);
+  refreshAllHud();
+  sound.play('place');
+  hud.toast(t('toast.undo'));
+}
+
+function eyedropperAction() {
+  const ent = (hoverCell ? sim.get(hoverCell.x, hoverCell.y) : null) ?? selected;
+  if (!ent) {
+    hud.toast(t('toast.eyedropperEmpty'));
+    return;
+  }
+  ghostRot = ent.rot;
+  switchTool(ent.kind);
+  if (hoverCell) {
+    view.setGhost(ent.kind, ghostRotFor(ent.kind, hoverCell), sim.canPlace(ent.kind, hoverCell.x, hoverCell.y));
+    view.positionGhost(hoverCell);
+  }
+  sound.play('place');
+  hud.toast(t('toast.eyedropper', { name: kindName(ent.kind) }));
+}
+
+function focusTileAction(x: number, y: number) {
+  world.focusTile(x, y);
+  const ent = sim.get(x, y);
+  if (ent) {
+    if (tool !== 'pointer') switchTool('pointer');
+    select(ent);
+    hud.expandInspector();
+  }
+}
+
+function setPhotoMode(on: boolean) {
+  photoMode = on;
+  document.body.classList.toggle('photo-mode', on);
+  view.overlayRoot.visible = !on;
+  if (on) hud.toast(t('toast.photoOn'));
+}
+
+function takeSnapshotAction() {
+  const prevOverlay = view.overlayRoot.visible;
+  view.overlayRoot.visible = false;
+  const dataUrl = world.captureSnapshot();
+  view.overlayRoot.visible = prevOverlay;
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = `microfactory-snapshot-${Date.now()}.png`;
+  a.click();
+  hud.toast(t('toast.snapshot'));
+}
+
+function shareBlueprintAction() {
+  const encoded = encodeBlueprintHash(snapshot());
+  const hash = BLUEPRINT_HASH_PREFIX + encoded;
+  try { history.replaceState(null, '', hash); } catch { /* ignore */ }
+  const url = `${location.origin}${location.pathname}${location.search}${hash}`;
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      hud.toast(t(ok ? 'toast.shareCopied' : 'toast.shareFallback'));
+    } catch {
+      hud.toast(t('toast.shareFallback'));
+    }
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(url).then(() => hud.toast(t('toast.shareCopied')), fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
+function applyStarterBlueprint(id: BlueprintId) {
+  clearSim();
+  buildBlueprint(sim, id);
+  view.rebuildAll();
+  paused = false;
+  hud.setSpeedBtn(speedIdx + 1);
+  if (id === 'blank' || id === 'mini_gear') hud.setGuideDismissed(false);
+  switchTool(id === 'blank' ? 'belt' : 'pointer');
+  refreshAllHud();
+  hud.toast(t(`toast.bp.${id}` as TKey));
+}
+
+function loadDioramaPreview(id: BlueprintId) {
+  clearSim();
+  buildBlueprint(sim, id);
+  if (id !== 'blank') {
+    for (let i = 0; i < 16 * 30; i++) sim.tick(STEP);
+  }
+  view.rebuildAll();
+  refreshAllHud();
+}
+
 function rotateAction() {
   if (moving) {
     moving.data.r = ((moving.data.r + 1) % 4) as Dir;
@@ -193,10 +356,11 @@ function rotateAction() {
   }
   if (tool !== 'pointer' && tool !== 'bulldoze') {
     ghostRot = ((ghostRot + 1) % 4) as Dir;
-    if (hoverCell) view.setGhost(tool as EntKind, ghostRot, sim.canPlace(tool as EntKind, hoverCell.x, hoverCell.y));
+    if (hoverCell) view.setGhost(tool as EntKind, ghostRotFor(tool as EntKind, hoverCell), sim.canPlace(tool as EntKind, hoverCell.x, hoverCell.y));
     return;
   }
   if (selected) {
+    pushUndo();
     selected.rot = ((selected.rot + 1) % 4) as Dir;
     view.onRotated(selected);
     view.setSelection(selected);
@@ -206,10 +370,11 @@ function rotateAction() {
 
 function moveAction() {
   if (!selected || moving) return;
+  const undoSnap = captureUndo();
   const data = sim.extractEnt(selected.x, selected.y);
   if (!data) return;
   view.onRemoved(selected);
-  moving = { data, from: { x: selected.x, y: selected.y } };
+  moving = { data, from: { x: selected.x, y: selected.y }, undoSnap };
   select(null);
   view.setGhost(data.k, data.r, true);
   if (hoverCell) view.positionGhost(hoverCell);
@@ -218,7 +383,7 @@ function moveAction() {
 
 function placeMoving(cell: { x: number; y: number }) {
   if (!moving) return;
-  const d = moving.data;
+  const { data: d, undoSnap } = moving;
   if (d.k === 'extractor' && !sim.oreAt(cell.x, cell.y)) {
     hud.toast(t('toast.extractorOre'), 'error-toast');
     sound.play('error');
@@ -234,6 +399,7 @@ function placeMoving(cell: { x: number; y: number }) {
     sound.play('error');
     return;
   }
+  commitUndo(undoSnap);
   const e = sim.get(cell.x, cell.y)!;
   view.onPlaced(e);
   moving = null;
@@ -260,6 +426,7 @@ function cancelMove() {
 
 function removeSelected() {
   if (!selected) return;
+  pushUndo();
   const e = selected;
   sim.remove(e.x, e.y);
   view.onRemoved(e);
@@ -271,7 +438,9 @@ function upgradeAction() {
   if (!selected) return;
   const e = selected;
   if (sim.upgradeCost(e) === null) { hud.toast(t('toast.maxLevel'), 'error-toast'); sound.play('error'); return; }
+  const snap = captureUndo();
   if (sim.upgrade(e.x, e.y)) {
+    commitUndo(snap);
     view.onUpgraded(e);
     refreshInspector();
     sound.play('upgrade');
@@ -285,6 +454,8 @@ function upgradeAction() {
 function removeAt(cell: { x: number; y: number }) {
   const e = sim.get(cell.x, cell.y);
   if (!e) return;
+  if (!dragging) pushUndo();
+  else dragMutated = true;
   if (selected === e) select(null);
   sim.remove(cell.x, cell.y);
   view.onRemoved(e);
@@ -293,11 +464,34 @@ function removeAt(cell: { x: number; y: number }) {
 
 function placeAt(cell: { x: number; y: number }, kind: EntKind, rot: Dir) {
   if (!sim.canPlace(kind, cell.x, cell.y)) return false;
-  sim.place(kind, cell.x, cell.y, rot);
+  const existing = sim.get(cell.x, cell.y);
+  let finalRot = rot;
+  if ((kind === 'belt' || kind === 'turbo') && existing && (existing.kind === 'belt' || existing.kind === 'turbo')) {
+    if (existing.kind !== kind) {
+      // 原地 belt ↔ turbo 升级/降级：保留原朝向与在途物品
+      finalRot = existing.rot;
+    } else if (existing.rot === rot) {
+      return false;
+    }
+  }
+  if (!dragging) pushUndo();
+  else dragMutated = true;
+  const wasSelected = selected !== null && selected === existing;
+  sim.place(kind, cell.x, cell.y, finalRot);
   const e = sim.get(cell.x, cell.y)!;
   view.onPlaced(e);
+  if (wasSelected) select(e);
   sound.play('place');
   return true;
+}
+
+function finishDrag() {
+  if (dragUndoSnap && dragMutated) commitUndo(dragUndoSnap);
+  dragUndoSnap = null;
+  dragMutated = false;
+  dragging = false;
+  dragLast = null;
+  dragUpgradeOnly = false;
 }
 
 function refreshTileHint(cell: { x: number; y: number } | null) {
@@ -314,7 +508,7 @@ const dom = world.renderer.domElement;
 dom.addEventListener('pointerdown', (ev) => {
   if (ev.button === 1) ev.preventDefault();
   sound.unlock(); // 首次手势解锁 AudioContext（幂等）
-  if (ev.button !== 0) return;
+  if (ev.button !== 0 || ev.altKey) return; // Alt+左键拖动用于触控板旋转视角
   const cell = view.pickCell(ev.clientX, ev.clientY);
   if (!cell) return;
   if (moving) { placeMoving(cell); return; }
@@ -324,12 +518,18 @@ dom.addEventListener('pointerdown', (ev) => {
     return;
   }
   if (tool === 'bulldoze') {
+    dragUndoSnap = captureUndo();
+    dragMutated = false;
     dragging = true;
     dragLast = cell;
     removeAt(cell);
     return;
   }
   if (tool === 'belt' || tool === 'turbo') {
+    const existing = sim.get(cell.x, cell.y);
+    dragUpgradeOnly = !!existing && (existing.kind === 'belt' || existing.kind === 'turbo') && existing.kind !== tool;
+    dragUndoSnap = captureUndo();
+    dragMutated = false;
     dragging = true;
     dragLast = cell;
     placeAt(cell, tool, ghostRot);
@@ -351,7 +551,7 @@ dom.addEventListener('pointermove', (ev) => {
       view.setGhost(moving.data.k, moving.data.r, ok);
       view.positionGhost(cell);
     } else if (tool !== 'pointer' && tool !== 'bulldoze') {
-      view.setGhost(tool as EntKind, ghostRot, sim.canPlace(tool as EntKind, cell.x, cell.y));
+      view.setGhost(tool as EntKind, ghostRotFor(tool as EntKind, cell), sim.canPlace(tool as EntKind, cell.x, cell.y));
       view.positionGhost(cell);
     } else {
       view.positionGhost(null);
@@ -361,7 +561,7 @@ dom.addEventListener('pointermove', (ev) => {
   }
   if (!dragging || !cell || !dragLast) return;
   if (tool === 'belt' || tool === 'turbo') {
-    // 逐格扩展，自动转向
+    // 逐格扩展：原地升级模式保持既有带朝向；新建模式自动拐弯
     let dl: { x: number; y: number } = dragLast;
     let guard = 0;
     while ((dl.x !== cell.x || dl.y !== cell.y) && guard++ < sim.W + sim.H) {
@@ -373,12 +573,20 @@ dom.addEventListener('pointermove', (ev) => {
       const dir = (sx === 1 ? 0 : sx === -1 ? 2 : sy === 1 ? 1 : 3) as Dir;
       const next: { x: number; y: number } = { x: dl.x + sx, y: dl.y + sy };
       if (!sim.inBounds(next.x, next.y)) break;
-      const cur = sim.get(dl.x, dl.y);
-      if (cur && (cur.kind === 'belt' || cur.kind === 'turbo')) {
-        cur.rot = dir;
-        view.onRotated(cur);
+      if (dragUpgradeOnly) {
+        const target = sim.get(next.x, next.y);
+        if (target && (target.kind === 'belt' || target.kind === 'turbo') && target.kind !== tool) {
+          placeAt(next, tool, target.rot);
+        }
+      } else {
+        const cur = sim.get(dl.x, dl.y);
+        if (cur && cur.kind === tool && cur.rot !== dir) {
+          cur.rot = dir;
+          view.onRotated(cur);
+          dragMutated = true;
+        }
+        placeAt(next, tool, dir);
       }
-      placeAt(next, tool, dir);
       dl = next;
     }
     dragLast = dl;
@@ -388,9 +596,9 @@ dom.addEventListener('pointermove', (ev) => {
   }
 });
 
-window.addEventListener('pointerup', () => { dragging = false; dragLast = null; });
-window.addEventListener('pointercancel', () => { dragging = false; dragLast = null; });
-window.addEventListener('blur', () => { dragging = false; dragLast = null; });
+window.addEventListener('pointerup', finishDrag);
+window.addEventListener('pointercancel', finishDrag);
+window.addEventListener('blur', finishDrag);
 dom.addEventListener('pointerleave', () => {
   hoverCell = null;
   view.setHover(null, 'pointer');
@@ -401,11 +609,19 @@ dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------------- 键盘 ----------------
 window.addEventListener('keydown', (ev) => {
-  if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const target = ev.target as HTMLElement;
   if (hud.modalOpen || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  // Ctrl+Z / Cmd+Z 撤销（允许修饰键）
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'z') {
+    ev.preventDefault();
+    sound.unlock();
+    undoAction();
+    return;
+  }
+  if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if ((ev.key === ' ' || ev.key === 'Enter') && target.closest('button, summary, [role="button"]')) return;
   sound.unlock(); // 首次手势解锁 AudioContext（幂等）
+  if (ev.key === '?') { hud.showHelp(); return; }
   const k = ev.key.toLowerCase();
   if (k >= '1' && k <= '9') {
     const idx = parseInt(k) - 1;
@@ -416,17 +632,20 @@ window.addEventListener('keydown', (ev) => {
   switch (k) {
     case 'q': switchTool('pointer'); break;
     case 'x': switchTool('bulldoze'); break;
+    case 'e': eyedropperAction(); break;
     case 'r': rotateAction(); break;
     case 'm': moveAction(); break;
     case 'u': upgradeAction(); break;
+    case 'h': setPhotoMode(!photoMode); break;
+    case 'p': takeSnapshotAction(); break;
     case ' ': ev.preventDefault(); togglePause(); break;
     case 'escape':
-      if (moving) cancelMove();
+      if (photoMode) setPhotoMode(false);
+      else if (moving) cancelMove();
       else if (tool !== 'pointer') switchTool('pointer');
       else select(null);
       break;
     case 'f3': ev.preventDefault(); perfDetail = !perfDetail; document.body.classList.toggle('perf-detail', perfDetail); break;
-    case 'h': hud.showHelp(); break;
   }
 });
 
@@ -501,6 +720,7 @@ function applySave(save: ReturnType<typeof decodeFactorySave>) {
   hud.setCredits(sim.credits);
   hud.refreshStats(sim);
   hud.refreshGoals(sim);
+  hud.refreshGuide(sim);
 }
 
 function saveData() {
@@ -610,16 +830,19 @@ function refreshUi(rawDt: number) {
     hud.setCredits(sim.credits);
     hud.refreshOrders(sim);
     hud.refreshFrontier(sim);
+    hud.refreshGuide(sim);
     refreshInspector();
   }
   statsAcc += rawDt;
   if (statsAcc >= 1) {
     statsAcc = 0;
     hud.refreshStats(sim);
-    const fresh = hud.consumeNewGoals(sim);
-    for (const id of fresh) {
-      hud.goalToast(goalName(id), goalDesc(id));
-      sound.play('goal');
+    if (!welcomeOpen) {
+      const fresh = hud.consumeNewGoals(sim);
+      for (const id of fresh) {
+        hud.goalToast(goalName(id), goalDesc(id));
+        sound.play('goal');
+      }
     }
   }
 }
@@ -678,28 +901,50 @@ function frame(now: number) {
 }
 
 // ---------------- 启动 ----------------
-const hasSave = loadGame(false);
+function tryLoadBlueprintFromHash(): boolean {
+  if (!window.location.hash) return false;
+  try {
+    const bp = decodeBlueprintHash(window.location.hash);
+    if (!bp) return false;
+    applySave(bp);
+    protectSave = true; // 打开他人分享链接时不自动覆盖本地存档，手动保存即可接管
+    paused = false;
+    hud.setSpeedBtn(speedIdx + 1);
+    hud.toast(t('toast.blueprintLoaded'), 'goal-toast');
+    return true;
+  } catch {
+    hud.toast(t('toast.blueprintInvalid'), 'error-toast');
+    return false;
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  if (window.location.hash.includes('bp=')) {
+    welcomeOpen = false;
+    hud.closeModal();
+    tryLoadBlueprintFromHash();
+  }
+});
+
+const loadedFromHash = tryLoadBlueprintFromHash();
+const hasSave = loadedFromHash || loadGame(false);
 hud.setTool('pointer');
-hud.refreshStats(sim);
-hud.refreshGoals(sim);
-hud.refreshFrontier(sim);
-refreshInspector();
+refreshAllHud();
 if (!hasSave) {
-  paused = true;
+  // 首次访问：在欢迎弹窗背后直接运行预热好的 3D 动态示例微缩工厂
   welcomeOpen = true;
-  hud.setSpeedBtn(0);
-  hud.showWelcome(false, () => {
-    welcomeOpen = false;
-    buildExample(sim);
-    view.rebuildAll();
-    paused = false;
-    hud.setSpeedBtn(1);
-    hud.toast(t('toast.exampleStart'));
-  }, () => {
-    welcomeOpen = false;
-    paused = false;
-    hud.setSpeedBtn(1);
-    switchTool('belt');
-  });
+  loadDioramaPreview('full_robot');
+  paused = false;
+  hud.setSpeedBtn(1);
+  hud.showWelcome(
+    false,
+    'full_robot',
+    (previewId) => loadDioramaPreview(previewId),
+    (chosenId) => {
+      welcomeOpen = false;
+      speedIdx = 0;
+      applyStarterBlueprint(chosenId);
+    },
+  );
 }
 requestAnimationFrame(frame);
