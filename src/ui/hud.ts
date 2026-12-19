@@ -31,6 +31,8 @@ export interface HudHooks {
   rotate(): void; move(): void; remove(): void;
   upgrade(): void;
   toggleSound(): void;
+  readonly performanceMode: boolean;
+  togglePerformanceMode(): void;
   toggleLang(): void;
   focusTile(x: number, y: number): void;
   shareBlueprint(): void;
@@ -188,6 +190,7 @@ export class Hud {
         <button class="btn" id="b-snap" title="${t('top.snapshotTip')}">${icon('camera')}</button>
         <details class="file-menu"><summary class="btn">${icon('load')}${t('top.files')}</summary><div class="file-menu-body">
         <button class="btn" id="b-photo" title="${t('top.photoTip')}">${icon('eye')}${t('top.photo')}</button>
+        <button class="btn" id="b-performance" title="${t('top.performanceTip')}">${icon('bolt')}${t('top.performance')}</button>
         <button class="btn" id="b-load" title="${t('top.loadTip')}">${icon('load')}${t('top.load')}</button>
         <button class="btn" id="b-export" title="${t('top.exportTip')}">${icon('share')}${t('top.export')}</button>
         <button class="btn" id="b-import" title="${t('top.importTip')}">${icon('unshare')}${t('top.import')}</button>
@@ -434,6 +437,16 @@ export class Hud {
     bind('b-share', () => this.hooks.shareBlueprint());
     bind('b-snap', () => this.hooks.takeSnapshot());
     bind('b-photo', () => this.hooks.togglePhotoMode());
+    const performanceButton = document.getElementById('b-performance')!;
+    const syncPerformance = () => {
+      performanceButton.classList.toggle('active', this.hooks.performanceMode);
+      performanceButton.setAttribute('aria-pressed', String(this.hooks.performanceMode));
+    };
+    syncPerformance();
+    bind('b-performance', () => {
+      this.hooks.togglePerformanceMode();
+      syncPerformance();
+    });
     bind('photo-snap', () => this.hooks.takeSnapshot());
     bind('photo-exit', () => this.hooks.togglePhotoMode());
     bind('b-load', () => this.hooks.load());

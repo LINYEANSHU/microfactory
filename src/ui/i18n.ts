@@ -117,6 +117,8 @@ const zh = {
   'top.reset': '重置',
   'top.resetTip': '清空工厂',
   'top.soundTip': '音效开关',
+  'top.performance': '流畅模式',
+  'top.performanceTip': '流畅模式会关闭阴影并降低 3D 分辨率，生产速度不变',
   'top.helpTip': '帮助（?）',
 
   // 速度
@@ -531,6 +533,8 @@ const en: Record<TKey, string> = {
   'top.reset': 'Reset',
   'top.resetTip': 'Clear the factory',
   'top.soundTip': 'Toggle sound effects',
+  'top.performance': 'Performance mode',
+  'top.performanceTip': 'Performance mode disables shadows and lowers 3D resolution. Production speed stays the same.',
   'top.helpTip': 'Help (?)',
 
   // Speed

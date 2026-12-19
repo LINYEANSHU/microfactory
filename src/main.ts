@@ -126,6 +126,8 @@ const hud = new Hud({
   shareBlueprint: () => shareBlueprintAction(),
   togglePhotoMode: () => setPhotoMode(!photoMode),
   takeSnapshot: () => takeSnapshotAction(),
+  get performanceMode() { return world.performanceMode; },
+  togglePerformanceMode: () => world.togglePerformanceMode(),
   toggleSound: () => {
     sound.setEnabled(!sound.enabled);
     hud.setSoundOn(sound.enabled);

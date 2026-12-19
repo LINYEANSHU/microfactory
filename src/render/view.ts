@@ -1,5 +1,5 @@
 // ============================================================
-// MicroFactory · 工厂视图：机器实例 / 传送带合并网格 / 物品实例化渲染 / 叠加层
+// MicroFactory · 工厂视图：机器实例 / 传送带与物品实例化渲染 / 叠加层
 // ============================================================
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -7,10 +7,10 @@ import { World } from './world';
 import { M, makeBeltTexture, cellX, cellZ, dirAngle } from './materials';
 import { buildMachine, type MachineView } from './models';
 import { Sim, type Ent } from '../sim/engine';
+import { WORLD_GRID } from '../sim/regions';
 import {
-  ITEMS, ITEM_ORDER, ItemKey, EntKind, Dir, DEFS, DIRS, relDir,
+  ITEMS, ITEM_ORDER, ItemKey, EntKind, DEFS, DIRS,
   GRID, BELT_SPEED, TURBO_SPEED, beltWorldPosInto, type BeltWorldResult,
-  FRONT, RIGHT, LEFT, BACK,
 } from '../core/defs';
 
 // ---------------- 物品几何 ----------------
@@ -52,6 +52,18 @@ function itemVisual(item: ItemKey): ItemVisual {
 
 const MAX_INST = 2000;
 
+function syncInstances(mesh: THREE.InstancedMesh, count: number) {
+  mesh.visible = count > 0;
+  mesh.count = count;
+  const matrices = mesh.instanceMatrix;
+  matrices.clearUpdateRanges();
+  if (count > 0) {
+    // 每批只上传当前可见的前 count 个矩阵，避免稀疏生产线占满总容量的上传带宽。
+    matrices.addUpdateRange(0, count * matrices.itemSize);
+    matrices.needsUpdate = true;
+  }
+}
+
 export class FactoryView {
   machinesRoot = new THREE.Group();
   beltRoot = new THREE.Group();
@@ -63,7 +75,7 @@ export class FactoryView {
   private beltsDirty = true;
   private beltSurfMat: THREE.MeshStandardMaterial;
   private turboSurfMat: THREE.MeshStandardMaterial;
-  private beltMeshes: THREE.Mesh[] = [];
+  private beltBatches: { frame: THREE.InstancedMesh; surface: THREE.InstancedMesh }[];
 
   private itemMeshes = new Map<ItemKey, THREE.InstancedMesh>();
   private itemVis = new Map<ItemKey, ItemVisual>();
@@ -85,12 +97,14 @@ export class FactoryView {
   private ghost: THREE.Group | null = null;
   private ghostKind: EntKind | null = null;
   private ghostView: MachineView | null = null; // 幽灵机型的原生材质（doorMat 等）随 dispose 释放
-  private ghostConeGeo: THREE.BufferGeometry | null = null;
   private ghostMatOk = new THREE.MeshBasicMaterial({ color: 0x9fe8a8, transparent: true, opacity: 0.45, depthWrite: false });
   private ghostMatBad = new THREE.MeshBasicMaterial({ color: 0xff6b5a, transparent: true, opacity: 0.5, depthWrite: false });
   private ghostMats: THREE.MeshBasicMaterial[] = [];
-  private ghostArrowMats: THREE.MeshBasicMaterial[] = [];
   private portHints = new THREE.Group();
+  private previewHints = new THREE.Group();
+  private portCone = new THREE.ConeGeometry(0.087, 0.23, 6);
+  private inputMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, depthTest: false, transparent: true, opacity: 0.95, depthWrite: false });
+  private outputMat = new THREE.MeshBasicMaterial({ color: 0xffb03b, depthTest: false, transparent: true, opacity: 0.95, depthWrite: false });
 
   private raycaster = new THREE.Raycaster();
   private pickPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -99,12 +113,14 @@ export class FactoryView {
     world.scene.add(this.machinesRoot, this.beltRoot, this.itemRoot, this.overlayRoot);
     this.beltSurfMat = new THREE.MeshStandardMaterial({ map: makeBeltTexture(false), roughness: 0.9 });
     this.turboSurfMat = new THREE.MeshStandardMaterial({ map: makeBeltTexture(true), roughness: 0.85, emissive: 0x0e2a30, emissiveIntensity: 0.8 });
+    this.beltBatches = this.buildBeltBatches();
     // 物品实例（几何/材质仅构建一次）
     for (const ty of ITEM_ORDER) {
       const v = itemVisual(ty);
       this.itemVis.set(ty, v);
       const im = new THREE.InstancedMesh(v.geo, v.mat, MAX_INST);
       im.count = 0;
+      im.visible = false;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.castShadow = true;
       im.frustumCulled = false;
@@ -203,13 +219,12 @@ export class FactoryView {
     }
     this.views.clear();
     this.pipsByEnt.clear();
-    for (const m of this.beltMeshes) {
-      this.beltRoot.remove(m);
-      m.geometry.dispose();
+    for (const { frame, surface } of this.beltBatches) {
+      frame.count = surface.count = 0;
+      frame.visible = surface.visible = false;
     }
-    this.beltMeshes = [];
     this.beltsDirty = true;
-    for (const ty of ITEM_ORDER) this.itemMeshes.get(ty)!.count = 0;
+    for (const mesh of this.itemMeshes.values()) syncInstances(mesh, 0);
     this.setSelection(null);
     this.setGhost(null, 0, true);
   }
@@ -223,46 +238,46 @@ export class FactoryView {
 
   markBeltsDirty() { this.beltsDirty = true; }
 
-  // ---------------- 传送带合并网格 ----------------
-  private rebuildBelts() {
-    for (const m of this.beltMeshes) { this.beltRoot.remove(m); m.geometry.dispose(); }
-    this.beltMeshes = [];
-    const darks: THREE.BufferGeometry[] = [];
-    const surfs: THREE.BufferGeometry[] = [];
-    const tDarks: THREE.BufferGeometry[] = [];
-    const tSurfs: THREE.BufferGeometry[] = [];
-
-    // 基础几何（局部：行进方向 = +X）
+  // ---------------- 传送带实例 ----------------
+  private buildBeltBatches() {
+    // 每种带共用一个底座和一个滚动表面，拖动铺设时不再逐格克隆、拼接几何体。
     const baseGeo = new THREE.BoxGeometry(0.96, 0.08, 0.96); baseGeo.translate(0, 0.04, 0);
     const railL = new THREE.BoxGeometry(0.96, 0.12, 0.07); railL.translate(0, 0.09, -0.445);
     const railR = new THREE.BoxGeometry(0.96, 0.12, 0.07); railR.translate(0, 0.09, 0.445);
     const surfGeo = new THREE.BoxGeometry(0.7, 0.02, 0.92); surfGeo.rotateY(Math.PI / 2); surfGeo.translate(0, 0.09, 0);
+    const frameGeo = mergeGeometries([baseGeo, railL, railR])!;
+    baseGeo.dispose(); railL.dispose(); railR.dispose();
+    return [this.beltSurfMat, this.turboSurfMat].map((material, i) => {
+      const frame = new THREE.InstancedMesh(frameGeo, M(i ? 0x2e5560 : 0x3a414e, { flat: true }), WORLD_GRID ** 2);
+      frame.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const surface = new THREE.InstancedMesh(surfGeo, material, 0);
+      surface.instanceMatrix = frame.instanceMatrix;
+      for (const mesh of [frame, surface]) {
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.visible = false;
+        mesh.count = 0;
+        this.beltRoot.add(mesh);
+      }
+      return { frame, surface };
+    });
+  }
 
+  private rebuildBelts() {
+    for (const { frame } of this.beltBatches) frame.count = 0;
     for (const b of this.sim.belts) {
-      const rotM = new THREE.Matrix4().makeRotationY(dirAngle(b.rot));
-      const posM = new THREE.Matrix4().makeTranslation(cellX(b.x), 0, cellZ(b.y));
-      const m = posM.multiply(rotM);
-      const dark = b.kind === 'turbo' ? tDarks : darks;
-      const surf = b.kind === 'turbo' ? tSurfs : surfs;
-      for (const g of [baseGeo, railL, railR]) dark.push(g.clone().applyMatrix4(m));
-      surf.push(surfGeo.clone().applyMatrix4(m));
+      const { frame } = this.beltBatches[b.kind === 'turbo' ? 1 : 0];
+      this.tmpM.makeRotationY(dirAngle(b.rot)).setPosition(cellX(b.x), 0, cellZ(b.y));
+      frame.setMatrixAt(frame.count++, this.tmpM);
     }
-    baseGeo.dispose(); railL.dispose(); railR.dispose(); surfGeo.dispose();
-
-    const darkMat = M(0x3a414e, { flat: true });
-    const tDarkMat = M(0x2e5560, { flat: true });
-    const add = (geos: THREE.BufferGeometry[], mat: THREE.Material) => {
-      if (geos.length === 0) return;
-      const merged = mergeGeometries(geos)!;
-      for (const g of geos) g.dispose();
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.beltRoot.add(mesh);
-      this.beltMeshes.push(mesh);
-    };
-    add(darks, darkMat); add(surfs, this.beltSurfMat);
-    add(tDarks, tDarkMat); add(tSurfs, this.turboSurfMat);
+    for (const { frame, surface } of this.beltBatches) {
+      syncInstances(frame, frame.count);
+      surface.count = frame.count;
+      surface.visible = frame.visible;
+      if (frame.visible) {
+        frame.computeBoundingSphere();
+        surface.boundingSphere = frame.boundingSphere;
+      }
+    }
     this.beltsDirty = false;
   }
 
@@ -348,11 +363,7 @@ export class FactoryView {
     }
 
     for (const ty of ITEM_ORDER) {
-      const im = this.itemMeshes.get(ty)!;
-      const n = counts.get(ty)!;
-      im.count = n;
-      // 仅当本帧写入了实例矩阵（n>0）才标记上传，避免空类型每帧全量上传 instanceMatrix
-      if (n > 0) im.instanceMatrix.needsUpdate = true;
+      syncInstances(this.itemMeshes.get(ty)!, counts.get(ty)!);
     }
   }
 
@@ -386,68 +397,46 @@ export class FactoryView {
   }
 
   setSelection(ent: Ent | null) {
-    if (!ent) { this.selRing.visible = false; this.clearPortHints(); return; }
-    this.selRing.visible = true;
-    this.selRing.position.set(cellX(ent.x), 0.13, cellZ(ent.y));
-    this.rebuildPortHints(ent.kind, ent.rot);
-  }
-
-  // 清空端口箭头并释放其几何/材质（箭头材质每次重建，几何共享一个锥体）
-  private clearPortHints() {
-    if (this.portHints.children.length > 0) {
-      const geos = new Set<THREE.BufferGeometry>();
-      for (const c of this.portHints.children) {
-        const m = c as THREE.Mesh;
-        if (m.geometry) geos.add(m.geometry);
-        const mat = (m as any).material;
-        if (mat) (mat as THREE.Material).dispose();
-      }
-      for (const g of geos) g.dispose();
-    }
     this.portHints.clear();
+    this.selRing.visible = !!ent;
+    if (!ent) return;
+    this.selRing.position.set(cellX(ent.x), 0.13, cellZ(ent.y));
+    this.portHints.position.set(cellX(ent.x), 0, cellZ(ent.y));
+    this.portHints.rotation.y = dirAngle(ent.rot);
+    this.addPortHints(this.portHints, ent.kind);
   }
 
-  private rebuildPortHints(kind: EntKind, rot: number) {
-    this.clearPortHints();
+  // 统一在机器局部坐标中绘制箭头。选中和预览都只由父组旋转一次。
+  private addPortHints(group: THREE.Group, kind: EntKind) {
     if (kind === 'belt' || kind === 'turbo') return;
-    const def = DEFS[kind];
-    const cx = cellX(0), cz = cellZ(0); // 相对位置，不依赖具体格
-    const coneGeo = new THREE.ConeGeometry(0.07, 0.16, 6);
-    const addArrow = (d: number, input: boolean) => {
-      const dv = DIRS[d];
-      const m = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({
-        color: input ? 0x4ade80 : 0xffb03b, transparent: true, opacity: 0.95, depthWrite: false,
-      }));
-      const px = cx + dv.x * 0.56, pz = cz + dv.y * 0.56;
-      m.position.set(px, 0.1, pz);
-      // 锥体默认 +Y；rotateX(-π/2) 后尖端指向 -Z
-      m.rotation.x = -Math.PI / 2;
-      const tipTo = input ? { x: -dv.x, z: -dv.y } : { x: dv.x, z: dv.y }; // 尖端应指向的方向
-      m.rotation.z = 0;
-      // 将 -Z 旋转到 tipTo：rotation.y = atan2(-tipTo.x, -tipTo.z)?? 直接用四元数
-      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(tipTo.x, 0, tipTo.z));
-      m.quaternion.copy(q);
-      m.rotation.x = 0; // quaternion 覆盖欧拉
-      this.portHints.add(m);
+    const { inputs, outputs } = DEFS[kind];
+    const add = (d: number, input: boolean) => {
+      const { x, y } = DIRS[d];
+      const arrow = new THREE.Mesh(this.portCone, input ? this.inputMat : this.outputMat);
+      // 仓库同一侧可收发，两支箭头并排显示。
+      const offset = inputs.includes(d) && outputs.includes(d) ? (input ? 0.11 : -0.11) : 0;
+      arrow.position.set(x * 0.58 - y * offset, 0.2, y * 0.58 + x * offset);
+      const sign = input ? -1 : 1;
+      arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x * sign, 0, y * sign));
+      arrow.renderOrder = 1;
+      group.add(arrow);
     };
-    for (const rel of def.inputs) addArrow(relDir(rot as Dir, rel), true);
-    for (const rel of def.outputs) addArrow(relDir(rot as Dir, rel), false);
+    for (const d of inputs) add(d, true);
+    for (const d of outputs) add(d, false);
   }
 
   private ghostDispose() {
     if (!this.ghost) return;
     this.overlayRoot.remove(this.ghost);
+    this.ghost.remove(this.previewHints);
+    this.previewHints.clear();
     this.ghost.traverse((o: any) => { if (o.geometry) o.geometry.dispose(); });
     this.ghostView?.dispose(); // 释放机型自带的未被幽灵化的材质（炉门/仓库填充/终端光环等）
-    this.ghostConeGeo?.dispose();
     for (const m of this.ghostMats) m.dispose();
-    for (const m of this.ghostArrowMats) m.dispose();
     this.ghost = null;
     this.ghostKind = null;
     this.ghostView = null;
-    this.ghostConeGeo = null;
     this.ghostMats = [];
-    this.ghostArrowMats = [];
   }
 
   setGhost(kind: EntKind | null, rot: number, valid: boolean, turbo?: boolean) {
@@ -476,28 +465,8 @@ export class FactoryView {
           o.receiveShadow = false;
         }
       });
-      // 端口箭头（不透明）
-      if (kind !== 'belt' && kind !== 'turbo') {
-        const def = DEFS[kind];
-        const coneGeo = new THREE.ConeGeometry(0.07, 0.16, 6);
-        this.ghostConeGeo = coneGeo; // ghostDispose 时统一释放
-        const addArrow = (d: number, input: boolean) => {
-          const dv = DIRS[d];
-          const am = new THREE.MeshBasicMaterial({
-            color: input ? 0x4ade80 : 0xffb03b, transparent: true, opacity: 0.95, depthWrite: false,
-          });
-          this.ghostArrowMats.push(am);
-          const m = new THREE.Mesh(coneGeo, am);
-          m.position.set(dv.x * 0.56, 0.1, dv.y * 0.56);
-          const tipTo = input ? { x: -dv.x, z: -dv.y } : { x: dv.x, z: dv.y };
-          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(tipTo.x, 0, tipTo.z));
-          m.quaternion.copy(q);
-          this.ghost!.add(m);
-        };
-        for (const rel of def.inputs) addArrow(relDir(rot as Dir, rel), true);
-        for (const rel of def.outputs) addArrow(relDir(rot as Dir, rel), false);
-      }
-      this.ghost.add(child);
+      this.addPortHints(this.previewHints, kind);
+      this.ghost.add(child, this.previewHints);
       this.overlayRoot.add(this.ghost);
       this.ghostKind = kind;
     }

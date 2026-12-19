@@ -1,38 +1,26 @@
-# MicroFactory
+[English](README.md) · **简体中文** · [MIT](LICENSE) · [CI](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
 
-[English](README.md) · **简体中文** · [CI](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
+[![微型工厂，起始港的完整机器人产线实景](assets/readme/harbor.jpg)](https://linyeanshu.github.io/microfactory/)
 
-<img src="assets/readme/hero.svg" width="100%" alt="MicroFactory：把矿石加工成微型机器人的浏览器 3D 工厂；图中为生产线示意">
+**[▶ 开始玩微型工厂](https://linyeanshu.github.io/microfactory/)**　 ·　 [Windows x64 · v1.0.0](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.0.0/microfactory-windows-x64.zip)
 
-<p align="center">
-  <a href="https://linyeanshu.github.io/microfactory/"><img src="https://img.shields.io/badge/%E2%96%B6%20%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-Live%20Demo-0ea5e9?style=for-the-badge" alt="在线打开 MicroFactory"></a>
-</p>
+## 从矿井到码头，跟着一只齿轮走
 
-> **浏览器即点即玩（无需安装）：** [https://linyeanshu.github.io/microfactory/](https://linyeanshu.github.io/microfactory/)
+选「迷你齿轮入门线」，从采矿机跟着一块铁矿石走过熔炉和冲压机。第一只齿轮出货以后，试着亲手把工厂弄堵。
 
+1. 按空格暂停。选中熔炉和冲压机之间的一格传送带，按 `R` 把它转个方向。
+2. 继续运行。哪台机器会先断料？哪台会先塞满？打开统计面板验证你的猜想。
+3. 按 `Ctrl+Z` 撤销转向，等队伍疏通，再试试换一条高速带。
 
-**铺一条产线，看堵塞从下游一路传回来，再亲手解决它。**
-MicroFactory 是单人 3D 自动化工厂：采矿、熔炼、冲压、装配、出货，订单收入用来升级机器、扩大生产。
-游戏在本地运行，无需账号或后端服务。
+| 下一班 | 可以试试 |
+| --- | --- |
+| **完整机器人产线** | 找出铁矿与铜矿的交汇点，跟着一台成品机器人入库。 |
+| **双线高速工厂** | 比较两条线的队列长度，试着挪动一个分流器。 |
+| **空白浮岛** | 自己铺第一条线，把蓝图链接发给朋友，看看你们的布局有什么不同。 |
 
-## Windows 下载
+**电脑较慢时**，打开「更多 → 流畅模式」。游戏会记住这个选择，关闭阴影、降低绘制分辨率，生产节拍保持不变。Windows 便携版需完整解压后启动 `MicroFactory.exe`。体验最新蓝图和流畅模式请用当前源码构建。
 
-**[下载 Windows x64 便携版（ZIP）](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.0.0/microfactory-windows-x64.zip)** · [发布说明](https://github.com/LINYEANSHU/microfactory/releases/tag/windows-v1.0.0)
-
-完整解压 ZIP，进入 `MicroFactory` 文件夹并双击 `MicroFactory.exe`，然后点击「加载示例工厂」。移动游戏时请保留整个文件夹。
-
-<img src="assets/readme/windows-desktop.webp" width="100%" alt="MicroFactory Windows 桌面版的示例产线，左侧为建造栏，右侧为订单与工厂统计">
-
-<details>
-<summary>查看浏览器界面（桌面与窄屏）</summary>
-
-<img src="assets/readme/current-desktop.png" width="100%" alt="浏览器桌面布局，显示浮岛上的示例工厂和两侧控制栏">
-
-<img src="assets/readme/current-mobile.png" width="390" alt="窄屏工厂界面：顶栏分行显示，建造与概览按需打开，中央保留产线视野">
-
-截图来自 2026-11-06 的桌面 Chromium 审查，使用 SwiftShader 在 CPU 上执行 WebGL；窄视口截图不代表真实手机测试。
-
-</details>
+![微型工厂的三维车间、建造栏与生产统计](assets/readme/windows-desktop.webp)
 
 ## 产线为什么会堵
 
@@ -66,8 +54,7 @@ npm ci
 npm run dev
 ```
 
-打开终端显示的地址，默认是 `http://localhost:5173`。首次进入点击「加载示例工厂」，即可观察完整产线。
-也可在顶栏点击「示例」。界面支持中文/英文切换。
+打开终端显示的地址，默认是 `http://localhost:5173`。首次打开时选择开局蓝图，以后可在顶栏点击「蓝图」切换。
 
 ```bash
 npm run build       # 输出 dist/
@@ -85,9 +72,11 @@ Windows PowerShell 如拦截 npm 脚本，可使用 `npm.cmd` 执行相同命令
 | 滚轮 / 方向键 | 缩放 / 平移 |
 | `1`–`0` | 选择建筑 |
 | `R` / `U` / `M` | 旋转 / 升级 / 搬移选中机器 |
+| `E` / `Ctrl+Z` | 吸取建筑类型 / 撤销编辑 |
 | `X` / `Q` | 拆除工具 / 选择工具 |
 | `Space` / `Escape` | 暂停 / 取消当前操作 |
-| `H` / `F3` | 帮助 / 性能详情 |
+| `?` / `F3` | 帮助 / 性能详情 |
+| `H` / `P` | 拍照模式 / 截图 |
 
 窄屏通过「建造」「概览」切换面板；导入、导出和其他次要操作收在「更多」。
 
@@ -104,19 +93,16 @@ Windows 桌面版默认在 `%APPDATA%\Entertainment Desktop\microfactory` 保存
 
 ## 验证与边界
 
-2026-11-06 重新执行：
-
 ```bash
 npm run typecheck
 npm test
 npm run build
+node --import tsx bench/belt-edit.mjs
 ```
 
-- **38 / 38 测试通过**，覆盖生产节拍、物流背压、回收、经济、迁移和长时间模拟。
-- 模拟采用 30 Hz 固定步长，独立于 Three.js；测试核对物品守恒账本。
-- 同日浏览器审查覆盖 1440 × 900、390 × 844、语言切换、存档、损坏导入与 WebGL 启动失败恢复。
-- 游戏使用 Three.js / WebGL 2。Windows 桌面版通过 SwiftShader 在 CPU 上渲染；浏览器版遵循浏览器的渲染设置。
-- 未验证真实手机、其他浏览器引擎或硬件渲染性能；这里不提供通用 FPS 承诺。
+[编辑基准](bench/belt-edit.mjs) 每次在 512 格传送带里转动一格，测量更新场景的 CPU 用时。编辑时重复使用带架和表面几何体。这个测试不计 GPU 绘制时间。生产模拟以固定的 30 Hz 步长运行，另有测试核对物品守恒。
+
+浏览器版需要 WebGL 2。Windows 桌面版使用 SwiftShader 软件渲染，绘制较慢时可以缩小窗口。
 
 ## 开发入口
 

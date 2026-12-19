@@ -1,38 +1,26 @@
-# MicroFactory
+**English** · [简体中文](README.zh-CN.md) · [MIT](LICENSE) · [CI](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
 
-**English** · [简体中文](README.zh-CN.md) · [CI](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
+[![MicroFactory • A running robot line on the Harbor island](assets/readme/harbor.jpg)](https://linyeanshu.github.io/microfactory/)
 
-<img src="assets/readme/hero.svg" width="100%" alt="MicroFactory: a browser 3D factory that turns ore into micro-robots; illustrated production line">
+**[▶ Play MicroFactory](https://linyeanshu.github.io/microfactory/)**　 ·　 [Windows x64 · v1.0.0](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.0.0/microfactory-windows-x64.zip)
 
-<p align="center">
-  <a href="https://linyeanshu.github.io/microfactory/"><img src="https://img.shields.io/badge/%E2%96%B6%20Play%20Live%20Demo-GitHub%20Pages-0ea5e9?style=for-the-badge" alt="Launch MicroFactory Live Demo"></a>
-</p>
+## Follow one gear from the mine to the dock
 
-> **Try it instantly in your browser (zero install):** [https://linyeanshu.github.io/microfactory/](https://linyeanshu.github.io/microfactory/)
+Choose **Mini Gear Starter**. Watch an ore block leave the extractor and trace it through the furnace and press. When your first gear ships, try a small act of sabotage.
 
+1. Press `Space` to pause. Select a belt between the furnace and press and turn it with `R`.
+2. Resume. Which machine runs dry? Which one fills up? Check your prediction in Statistics.
+3. Press `Ctrl+Z` to undo the turn. Watch the queue clear before trying a faster belt.
 
-**Build a line, watch a jam travel upstream, then find the bottleneck.**
-MicroFactory is a single-player 3D automation game: mine, smelt, press, assemble and ship.
-Order income pays for upgrades and expansion. The game runs locally without an account or backend service.
+| Your next shift | What to try |
+| --- | --- |
+| **Full Robot Line** | Find the point where iron and copper meet. Follow a finished robot into storage. |
+| **Dual-Line High Throughput** | Compare the queues on both lines. Try moving one splitter. |
+| **Blank Island** | Lay out your own line. Share the blueprint link with a friend and compare layouts. |
 
-## Download for Windows
+**On a slower laptop** open **More → Performance mode**. The setting persists and reduces shadows and drawing resolution while production continues at the same simulation rate. On Windows, extract the entire ZIP and open `MicroFactory.exe`. Use the current source build for the latest blueprints and performance controls.
 
-**[Download the portable Windows x64 build (ZIP)](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.0.0/microfactory-windows-x64.zip)** · [Release notes](https://github.com/LINYEANSHU/microfactory/releases/tag/windows-v1.0.0)
-
-Extract the entire ZIP, open the `MicroFactory` folder, double-click `MicroFactory.exe`, and choose “Load demo factory”. Keep the folder together when moving the game.
-
-<img src="assets/readme/windows-desktop.webp" width="100%" alt="Demo production line in MicroFactory for Windows, with the build palette at left and orders and statistics at right">
-
-<details>
-<summary>View the browser layouts (desktop and narrow)</summary>
-
-<img src="assets/readme/current-desktop.png" width="100%" alt="Desktop browser layout showing the floating-island demo factory and side controls">
-
-<img src="assets/readme/current-mobile.png" width="390" alt="Narrow factory layout: wrapped toolbar, on-demand Build and Overview panels, and an unobstructed view of the conveyors">
-
-Captured during the November 6, 2026 desktop Chromium review using SwiftShader for CPU WebGL rendering. The narrow viewport is not a physical-phone test.
-
-</details>
+![The 3D factory, build tools and production statistics](assets/readme/windows-desktop.webp)
 
 ## Why the line stops
 
@@ -65,7 +53,7 @@ npm run dev
 ```
 
 Open the address printed in the terminal, normally `http://localhost:5173`.
-Choose “Load demo factory” on first launch, or “Demo” in the toolbar, to watch a complete line. Chinese and English UI are available.
+Choose a starter layout on first launch. Use the blueprint button to switch layouts.
 
 ```bash
 npm run build       # output: dist/
@@ -83,9 +71,11 @@ If Windows PowerShell blocks npm scripts, use `npm.cmd` for the same commands.
 | Scroll / arrow keys | Zoom / pan |
 | `1`–`0` | Select a building |
 | `R` / `U` / `M` | Rotate / upgrade / move the selected machine |
+| `E` / `Ctrl+Z` | Pick the hovered building / undo an edit |
 | `X` / `Q` | Demolish tool / select tool |
 | `Space` / `Escape` | Pause / cancel the current action |
-| `H` / `F3` | Help / performance details |
+| `?` / `F3` | Help / performance details |
+| `H` / `P` | Photo mode / snapshot |
 
 Narrow layouts switch panels through “Build” and “Overview”; “More” holds import, export and secondary actions.
 
@@ -103,19 +93,16 @@ Export `microfactory-save.json` to keep a long-lived factory.
 
 ## Verification and limits
 
-Re-run on November 6, 2026:
-
 ```bash
 npm run typecheck
 npm test
 npm run build
+node --import tsx bench/belt-edit.mjs
 ```
 
-- **38 / 38 tests passed**, covering production timing, back-pressure, recycling, economy, migration and long simulations.
-- Simulation uses a fixed 30 Hz step independently of Three.js; tests check the item-conservation ledger.
-- The same-day browser review covered 1440 × 900 and 390 × 844 layouts, language switching, saves, malformed imports and WebGL startup recovery.
-- The game uses Three.js / WebGL 2. The Windows app renders on the CPU with SwiftShader. The web version follows the browser's rendering settings.
-- Physical phones, other browser engines and hardware-rendering performance were not verified. There is no universal FPS guarantee.
+The [edit benchmark](bench/belt-edit.mjs) rotates one of 512 belts and measures CPU time to update the scene. The renderer reuses the frame and surface geometry across edits. This benchmark excludes GPU drawing. Simulation runs at a fixed 30 Hz, with separate tests for inventory conservation.
+
+The browser needs WebGL 2. The Windows app uses SwiftShader for software rendering. Try a smaller window if drawing is slow.
 
 ## Development entry points
 

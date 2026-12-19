@@ -41,11 +41,12 @@ export class World {
   private panDelta = new THREE.Vector3();
   private upAxis = new THREE.Vector3(0, 1, 0);
 
-  constructor(container: HTMLElement) {
+  performanceMode = false;
+
+  constructor(private container: HTMLElement) {
+    try { this.performanceMode = localStorage.getItem('microfactory.performance') === '1'; } catch { /* Storage may be unavailable. */ }
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.performanceMode;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
@@ -55,6 +56,7 @@ export class World {
 
     this.camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 400);
     this.camera.position.set(22, 24, 22);
+    this.onResize();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 0, 0);
@@ -81,13 +83,13 @@ export class World {
     this.buildGround();
     this.buildEnvironment();
 
-    window.addEventListener('resize', () => this.onResize(container));
+    window.addEventListener('resize', () => this.onResize());
   }
 
   private buildLights() {
     const sun = new THREE.DirectionalLight(0xfff1de, 3.4);
     sun.position.set(26, 38, 14);
-    sun.castShadow = true;
+    sun.castShadow = !this.performanceMode;
     sun.shadow.mapSize.set(2048, 2048);
     const c = sun.shadow.camera;
     c.left = -24; c.right = 24; c.top = 24; c.bottom = -24;
@@ -406,8 +408,20 @@ export class World {
     this.controls.update();
   }
 
-  private onResize(container: HTMLElement) {
-    const w = container.clientWidth, h = container.clientHeight;
+  togglePerformanceMode() {
+    this.performanceMode = !this.performanceMode;
+    this.sun.castShadow = this.renderer.shadowMap.enabled = !this.performanceMode;
+    this.onResize();
+    try { localStorage.setItem('microfactory.performance', this.performanceMode ? '1' : '0'); } catch { /* Keep session setting. */ }
+  }
+
+  private onResize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    // 仅限制 3D 画布像素预算，保留 HUD 和指针坐标的屏幕分辨率。
+    const cap = this.performanceMode ? Math.min(1, Math.sqrt(1280 * 720 / (w * h))) : 2;
+    const ratio = Math.min(window.devicePixelRatio || 1, cap);
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
