@@ -1,49 +1,62 @@
-**English** · [简体中文](README.zh-CN.md) · [MIT](LICENSE) · [CI](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
+<div align="center">
 
-[![MicroFactory • A running robot line on the Harbor island](assets/readme/harbor.jpg)](https://linyeanshu.github.io/microfactory/)
+# MicroFactory · 3D Factory Automation Sandbox
 
-**[▶ Play MicroFactory](https://linyeanshu.github.io/microfactory/)**　 ·　 [Windows x64 · v1.0.0](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.0.0/microfactory-windows-x64.zip)
+**Isometric Three.js Logistics & Automation Game — Seeded Frontier Campaigns, Instanced Belts, Shareable `#bp` Blueprints & Windows Desktop**
 
-## Follow one gear from the mine to the dock
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Play_MicroFactory-f59e0b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://linyeanshu.github.io/microfactory/)
+[![Windows v1.1.0](https://img.shields.io/badge/Windows_x64-v1.1.0_Portable-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/LINYEANSHU/microfactory/releases/tag/windows-v1.1.0)
+[![CI](https://img.shields.io/github/actions/workflow/status/LINYEANSHU/microfactory/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/LINYEANSHU/microfactory/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge)](LICENSE)
 
-Choose **Mini Gear Starter**. Watch an ore block leave the extractor and trace it through the furnace and press. When your first gear ships, try a small act of sabotage.
+**English** · [简体中文](README.zh-CN.md) · [Releases](https://github.com/LINYEANSHU/microfactory/releases) · [Windows Desktop v1.1.0](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.1.0/microfactory-windows-x64.zip)
 
-1. Press `Space` to pause. Select a belt between the furnace and press and turn it with `R`.
-2. Resume. Which machine runs dry? Which one fills up? Check your prediction in Statistics.
-3. Press `Ctrl+Z` to undo the turn. Watch the queue clear before trying a faster belt.
+<br />
 
-| Your next shift | What to try |
+<a href="https://linyeanshu.github.io/microfactory/">
+  <img src="assets/readme/harbor.jpg" alt="MicroFactory — Isometric 3D robot production line on the 32x32 Harbor island" width="100%" />
+</a>
+
+<br />
+
+**[▶ Play Live in Browser](https://linyeanshu.github.io/microfactory/)** &nbsp;·&nbsp; **[⬇ Download Windows x64 v1.1.0](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.1.0/microfactory-windows-x64.zip)**
+
+</div>
+
+---
+
+> [!TIP]
+> **What's New in `v1.1.0`:** Instanced conveyor rendering for smooth live belt edits, aligned port direction arrows, persistent **Performance mode** for integrated GPUs, starter blueprints & shareable `#bp` links, two multi-region seeded campaigns (**Research Expedition** & **Automation Company**), rush contracts with resilient backup saves, and an updated portable Windows x64 desktop build.
+
+## ✨ Highlights
+
+| Capability | What You Get |
 | --- | --- |
-| **Full Robot Line** | Find the point where iron and copper meet. Follow a finished robot into storage. |
-| **Dual-Line High Throughput** | Compare the queues on both lines. Try moving one splitter. |
-| **Blank Island** | Lay out your own line. Share the blueprint link with a friend and compare layouts. |
+| **Physical Belt Logistics** | Every ore, ingot, gear, circuit, and robot occupies real belt spacing at a fixed 30 Hz simulation tick — downstream congestion backs up upstream lines naturally. |
+| **Starter Dioramas & Shareable Blueprints** | Launch directly into **Mini Gear Starter**, **Full Robot Line**, **Dual-Line High Throughput**, or a **Blank Island**, and share layouts via `#bp` URLs or JSON snapshots. |
+| **Two Multi-Region Seeded Campaigns** | Expand beyond the 32×32 Harbor into **Fernwash**, **Glassfen**, and **Skyreach** — either restore habitats & launch an orbital payload (**Research Expedition**) or scale cross-region freight & automated rush contracts (**Automation Company**). |
+| **Bottleneck Diagnostics & Recycling** | Live utilization metrics, shipment throughput, starved/blocked alerts, level-3 machine upgrades, and recyclers that break surplus items back down their crafting tree. |
+| **Instanced Three.js + Performance Mode** | Reuses instanced belt frames and surfaces across edits; toggle **More → Performance mode** on slower laptops to cut shadow/pixel cost while keeping the exact 30 Hz simulation rate. |
 
-**On a slower laptop** open **More → Performance mode**. The setting persists and reduces shadows and drawing resolution while production continues at the same simulation rate. On Windows, extract the entire ZIP and open `MicroFactory.exe`. Use the current source build for the latest blueprints and performance controls.
+---
 
-![The 3D factory, build tools and production statistics](assets/readme/windows-desktop.webp)
+## 🎮 60-Second Shift: Follow One Gear From Mine to Dock
 
-## Why the line stops
+1. Launch **[MicroFactory](https://linyeanshu.github.io/microfactory/)** and pick **Mini Gear Starter**. Watch iron ore travel from extractor to furnace and press.
+2. Once the first gear ships, press `Space` to pause, click a belt between furnace and press, and rotate it with `R`.
+3. Resume and open **Statistics** — verify which machine starves and which one backs up.
+4. Press `Ctrl+Z` to undo the sabotage, watch the queue clear, and upgrade to a faster belt or try **Full Robot Line**.
 
-- **Items occupy space.** Belts have capacity and minimum spacing; a full destination blocks upstream traffic and stops machines.
-- **Ports define connections.** Green arrows mark inputs, orange arrows outputs; splitters, mergers and storage distribute the flow.
-- **Processing adds value.** Iron and copper become ingots, gears, wire and circuits, then micro-robots ready to ship.
-- **Expansion needs diagnosis.** Statistics show utilization, shipment rates and blocked/starved-machine advice. Machines reach level 3.
-- **Surplus can be recycled.** The recycler breaks products back into ingots along their crafting tree.
+---
 
-Connect one working line, then inspect its buffers and bottlenecks. Orders and milestones supply the next targets.
+## 📦 Quick Start
 
-## Expand into neighboring regions
+### Option 1 — Portable Windows x64 Desktop (`v1.1.0`)
 
-Choose a project and enter a world seed in **Regions & projects**. Both projects start on the original 32×32 Harbor. Ship six gears and spend 60 credits to open Fernwash, then work toward Glassfen and Skyreach. Select an open region to move the camera there.
+1. Download **[microfactory-windows-x64.zip (`windows-v1.1.0`)](https://github.com/LINYEANSHU/microfactory/releases/download/windows-v1.1.0/microfactory-windows-x64.zip)**.
+2. Extract the entire archive and launch **`MicroFactory.exe`**.
 
-- **Research expedition:** restore habitat, ship survey probes, and launch a manufactured orbital payload from Skyreach.
-- **Automation company:** fulfill orders, retain profit, and build a regional freight network. Commission dispatch units to let the corporation accept rush contracts automatically.
-
-Each region needs its own generators. Sort the slag from cobalt alloy, combine alloy and mineral reagent in a chemical tower, and feed slag and biomineral to a cultivator on a brown restoration plot. Inspect Storage to filter its intake. Set freight senders and receivers in separate regions to the same channel.
-
-## Run the browser version from source
-
-Requires Node.js 22.12 or a newer 22.x release (or 24.x), npm and a modern browser with WebGL 2 support.
+### Option 2 — Run From Source (Node.js 22.12+ / 24+)
 
 ```bash
 git clone https://github.com/LINYEANSHU/microfactory.git
@@ -52,46 +65,45 @@ npm ci
 npm run dev
 ```
 
-Open the address printed in the terminal, normally `http://localhost:5173`.
-Choose a starter layout on first launch. Use the blueprint button to switch layouts.
+Open `http://localhost:5173`. Production build commands:
 
 ```bash
 npm run build       # output: dist/
-npm run preview     # preview the production build
+npm run preview     # preview production build
 ```
 
-If Windows PowerShell blocks npm scripts, use `npm.cmd` for the same commands.
+*(On Windows PowerShell, use `npm.cmd` if script execution policy restricts `npm`.)*
 
-## Controls
+---
+
+## 🌍 Multi-Region Campaigns & Progression
+
+Choose a campaign and world seed under **Regions & projects**. After shipping 6 gears and spending 60 credits on the 32×32 Harbor, unlock **Fernwash**, **Glassfen**, and **Skyreach**:
+
+- **Research Expedition:** Refine cobalt alloy & slag, synthesize chemical reagents, restore brown plots with ecological cultivators, ship survey probes, and launch an orbital payload from Skyreach.
+- **Automation Company:** Fulfill contracts, maintain positive margin, connect cross-region freight channels, and commission dispatch units to auto-accept rush contracts.
+
+---
+
+## ⌨️ Controls & Saves
 
 | Input | Action |
 | --- | --- |
-| Left click / left-drag | Build or select / lay a conveyor run |
-| Right-drag / middle-drag | Pan / orbit |
+| Left click / drag | Build or select / lay a continuous conveyor run |
+| Right-drag / middle-drag | Pan / orbit camera |
 | Scroll / arrow keys | Zoom / pan |
-| `1`–`0` | Select a building |
-| `R` / `U` / `M` | Rotate / upgrade / move the selected machine |
-| `E` / `Ctrl+Z` | Pick the hovered building / undo an edit |
-| `X` / `Q` | Demolish tool / select tool |
-| `Space` / `Escape` | Pause / cancel the current action |
-| `?` / `F3` | Help / performance details |
-| `H` / `P` | Photo mode / snapshot |
+| `1`–`0` | Pick building |
+| `R` / `U` / `M` | Rotate / upgrade / move selected machine |
+| `E` / `Ctrl+Z` | Eyedropper hovered building / undo edit |
+| `X` / `Q` | Demolish / select tool |
+| `Space` / `Escape` | Pause / cancel current action |
+| `?` / `F3` / `H` / `P` | Help / performance HUD / photo mode / snapshot |
 
-Narrow layouts switch panels through “Build” and “Overview”; “More” holds import, export and secondary actions.
+Autosaves run every 20 seconds and on tab hide, keeping a fallback copy if the newest slot is damaged. Use **More → Export/Import JSON** (`microfactory-save.json`) to back up or migrate factories between browser and Windows desktop (`%APPDATA%\Entertainment Desktop\microfactory`).
 
-## Saves and migration
+---
 
-Accept a rush contract in the Orders panel to earn a bonus for shipments made before its deadline. The contract clock stops when the game is paused.
-
-The game autosaves every 20 seconds and when the page is hidden. Manual saving is also available. Saves preserve the active contract, pause state, speed, and camera. If the latest browser save is damaged, the game tries the previous one.
-Frontier saves also retain the seed, restored plots, freight configuration, and project progress. Existing factories can choose a project in place.
-Use JSON export/import under “More” for backups or migration. Snapshots include a machine currently being moved.
-Imports load into an isolated simulation before replacing the active factory.
-
-The Windows app stores data in `%APPDATA%\Entertainment Desktop\microfactory` by default. Browser saves are tied to the browser profile and site address.
-Export `microfactory-save.json` to keep a long-lived factory.
-
-## Verification and limits
+## 🧪 Verification & Architecture
 
 ```bash
 npm run typecheck
@@ -100,24 +112,46 @@ npm run build
 node --import tsx bench/belt-edit.mjs
 ```
 
-The [edit benchmark](bench/belt-edit.mjs) rotates one of 512 belts and measures CPU time to update the scene. The renderer reuses the frame and surface geometry across edits. This benchmark excludes GPU drawing. Simulation runs at a fixed 30 Hz, with separate tests for inventory conservation.
+- `src/sim/` — deterministic 30 Hz logistics simulation, campaigns, rush contracts & validated serialization
+- `src/render/` — Three.js scene, instanced conveyor/building meshes & camera controller
+- `src/ui/` — HUD, blueprint sharing, diagnostics & synthesized audio
+- [PRODUCT.md](PRODUCT.md) / [DESIGN.md](DESIGN.md) — product rules & design notes (Chinese)
 
-The browser needs WebGL 2. The Windows app uses SwiftShader for software rendering. Try a smaller window if drawing is slow.
+Build the portable Windows x64 Electron package (Node.js 24+, output in `desktop/dist/`):
 
-## Development entry points
+```bash
+node desktop/build.cjs
+```
 
-On Windows x64 with Node.js 24, run `node desktop/build.cjs` to produce the desktop package in `desktop/dist/`. [Desktop build script](desktop/build.cjs)
+---
 
-`src/sim/` contains simulation and serialization, `src/render/` the scene and instanced drawing, and `src/ui/` the interface and synthesized audio.
-See [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) for the product and design notes (Chinese).
+## 🖼️ Workspace Preview
+
+<details>
+<summary>Expand desktop and mobile views</summary>
+
+<br />
+
+**3D Factory Floor, Build Bar & Production Diagnostics**
+
+![MicroFactory Windows desktop view](assets/readme/windows-desktop.webp)
+
+**Browser Desktop View**
+
+![MicroFactory browser desktop view](assets/readme/current-desktop.png)
+
+**Mobile View**
+
+<img src="assets/readme/current-mobile.png" width="360" alt="MicroFactory mobile view" />
+
+</details>
+
+---
 
 ## Contributors
 
-[LINYEANSHU](https://github.com/LINYEANSHU)
+- [LINYEANSHU](https://github.com/LINYEANSHU)
 
-## License and sources
+## License & Third-Party Notices
 
-Code: [MIT](LICENSE) © 2026 LINYEANSHU.
-Built with [Three.js](https://threejs.org/), [TypeScript](https://www.typescriptlang.org/), [Vite](https://vite.dev/) and [Vitest](https://vitest.dev/).
-The UI bundles a [Rajdhani](https://fonts.google.com/specimen/Rajdhani) font subset; third-party code and fonts retain their respective licenses.
-Gameplay draws inspiration from [Factorio](https://factorio.com/) and [shapez](https://shapez.io/).
+Code: [MIT](LICENSE) © 2026 LINYEANSHU. Built with [Three.js](https://threejs.org/), [TypeScript](https://www.typescriptlang.org/), [Vite](https://vite.dev/), and [Vitest](https://vitest.dev/). Bundles a self-hosted [Rajdhani](https://fonts.google.com/specimen/Rajdhani) font subset; third-party packages and fonts retain their respective licenses. Inspired by [Factorio](https://factorio.com/) and [shapez](https://shapez.io/).
